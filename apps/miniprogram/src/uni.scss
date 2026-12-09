@@ -1,0 +1,23 @@
+/* 设计 token —— uni-app 会自动把本文件注入每个 scss 块 */
+
+$ground: #f5f4f1; /* 纸白 */
+$surface: #ffffff;
+$ink: #111111; /* 墨黑 */
+$ink-2: #57544e;
+$ink-3: #8c8880;
+$line: #ddd9d1;
+$accent: #d93a2b; /* 开机红：只用于主操作 / 今天 / 未读 */
+$ok: #2e6b4a;
+$dark: #131313;
+
+/* 字号（750rpx 设计宽） */
+$fs-display: 56rpx;
+$fs-section: 36rpx;
+$fs-price: 44rpx;
+$fs-body: 28rpx;
+$fs-meta: 24rpx;
+$fs-label: 22rpx;
+
+/* 间距 */
+$page-x: 32rpx;
+$section-gap: 80rpx;

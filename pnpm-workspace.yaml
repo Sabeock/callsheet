@@ -1,0 +1,18 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# pnpm 10+ 构建脚本白名单（否则 prisma 引擎不会下载、esbuild 不会装二进制）
+onlyBuiltDependencies:
+  - "@prisma/client"
+  - "prisma"
+  - "@prisma/engines"
+  - "esbuild"
+  - "@nestjs/core"
+
+# 明确忽略（避免每次 install/exec 报 ERR_PNPM_IGNORED_BUILDS）
+ignoredBuiltDependencies:
+  - "@scarf/scarf"
+
+# 跳过每次 exec/run 前的依赖一致性检查（本地开发更快）
+verifyDepsBeforeRun: false

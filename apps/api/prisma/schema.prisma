@@ -1,0 +1,895 @@
+// CALLSHEET 通告 · 数据模型
+// 约定：主键 UUID；金额整数分；时间 timestamptz；状态用 varchar + 应用层状态机（便于扩展，不用 PG enum）
+// 分域 schema：iam / catalog / deal / comm / gov / ops
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  schemas  = ["iam", "catalog", "deal", "comm", "gov", "ops"]
+}
+
+// ============================================================
+// iam · 身份与权限
+// ============================================================
+
+model User {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  nickname  String?   @db.VarChar(64)
+  avatarUrl String?   @map("avatar_url")
+  phoneEnc  String?   @map("phone_enc")
+  phoneHash String?   @unique @map("phone_hash") @db.VarChar(64)
+  status    String    @default("active") @db.VarChar(16) // active/deleted/banned
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  identities   UserIdentity[]
+  roles        UserRole[]
+  photographer Photographer?
+  favorites    Favorite[]
+  inquiries    Inquiry[]       @relation("CustomerInquiries")
+  notifications Notification[]
+
+  @@map("users")
+  @@schema("iam")
+}
+
+model UserIdentity {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  provider   String   @db.VarChar(16) // wechat/douyin/alipay/phone
+  externalId String   @map("external_id") @db.VarChar(128)
+  unionId    String?  @map("union_id") @db.VarChar(128)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, externalId])
+  @@index([userId])
+  @@index([unionId])
+  @@map("user_identities")
+  @@schema("iam")
+}
+
+model UserRole {
+  userId String @map("user_id") @db.Uuid
+  role   String @db.VarChar(16) // customer/photographer/admin
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, role])
+  @@map("user_roles")
+  @@schema("iam")
+}
+
+// ============================================================
+// catalog · 供给目录
+// ============================================================
+
+model City {
+  code       String  @id @db.VarChar(16)
+  name       String  @db.VarChar(64)
+  parentCode String? @map("parent_code") @db.VarChar(16)
+  isHot      Boolean @default(false) @map("is_hot")
+  sort       Int     @default(0)
+
+  @@map("cities")
+  @@schema("catalog")
+}
+
+model Category {
+  code   String  @id @db.VarChar(32)
+  name   String  @db.VarChar(64)
+  icon   String? @db.VarChar(255)
+  sort   Int     @default(0)
+  status String  @default("active") @db.VarChar(16)
+
+  @@map("categories")
+  @@schema("catalog")
+}
+
+model Photographer {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String    @unique @map("user_id") @db.Uuid
+  status          String    @default("pending") @db.VarChar(16) // pending/approved/rejected/suspended
+  displayName     String    @map("display_name") @db.VarChar(64)
+  realNameEnc     String?   @map("real_name_enc")
+  cityCode        String    @map("city_code") @db.VarChar(16)
+  styles          Json      @default(dbgenerated("'[]'::jsonb"))
+  experienceYears Int?      @map("experience_years")
+  bio             String?   @db.VarChar(1000)
+  equipment       String?   @db.VarChar(500)
+  acceptingOrders Boolean   @default(true) @map("accepting_orders")
+  ratingAvg       Decimal   @default(0) @map("rating_avg") @db.Decimal(2, 1)
+  ratingCount     Int       @default(0) @map("rating_count")
+  favoriteCount   Int       @default(0) @map("favorite_count")
+
+  // ===== 抖音生态（主页联动 / 入驻核验）=====
+  douyinSecUid      String?   @unique @map("douyin_sec_uid") @db.VarChar(96)
+  douyinUniqueId    String?   @map("douyin_unique_id") @db.VarChar(64)
+  douyinHomepageUrl String?   @map("douyin_homepage_url")
+  douyinNickname    String?   @map("douyin_nickname") @db.VarChar(64)
+  douyinFollowers   Int?      @map("douyin_followers")
+  douyinVerifiedAt  DateTime? @map("douyin_verified_at") @db.Timestamptz(6)
+
+  // ===== 平台认证等级（商拍采购参考）=====
+  level          String    @default("B") @db.VarChar(8) // S/A/B/C
+  /// S=1 A=2 B=3 C=4，用于排序（等级字符串无法直接按语义排序）
+  levelRank      Int       @default(2) @map("level_rank")
+  levelUpdatedAt DateTime? @map("level_updated_at") @db.Timestamptz(6)
+
+  /// 是否公开报价：头部摄影师可关闭，详情页显示"面议"
+  pricePublic    Boolean   @default(true) @map("price_public")
+  /// 上次调价时间：一人一个月只能调一次，防止看人下菜碟
+  priceUpdatedAt DateTime? @map("price_updated_at") @db.Timestamptz(6)
+  /// 所属团队（可空 = 独立摄影师）
+  studioId       String?   @map("studio_id") @db.Uuid
+
+  inviteCodeId    String?   @map("invite_code_id") @db.Uuid
+  auditedBy       String?   @map("audited_by") @db.Uuid
+  auditedAt       DateTime? @map("audited_at") @db.Timestamptz(6)
+  rejectReason    String?   @map("reject_reason") @db.VarChar(500)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user      User                     @relation(fields: [userId], references: [id])
+  albums    PortfolioAlbum[]
+  packages  ServicePackage[]
+  auditLogs PhotographerAuditLog[]
+  favorites Favorite[]
+  reviews   Review[]
+  inquiries Inquiry[]
+  availability PhotographerAvailability[]
+  cases        PhotographerCase[]
+
+  @@index([status, cityCode])
+  @@index([status, ratingAvg(sort: Desc)])
+  @@index([displayName])
+  @@map("photographers")
+  @@schema("catalog")
+}
+
+model PhotographerAuditLog {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  photographerId String   @map("photographer_id") @db.Uuid
+  action         String   @db.VarChar(32) // submit/approve/reject/suspend/restore/resubmit
+  operatorId     String?  @map("operator_id") @db.Uuid
+  reason         String?  @db.VarChar(500)
+  snapshot       Json?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  photographer Photographer @relation(fields: [photographerId], references: [id], onDelete: Cascade)
+
+  @@index([photographerId, createdAt])
+  @@map("photographer_audit_logs")
+  @@schema("catalog")
+}
+
+model PortfolioAlbum {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  photographerId String   @map("photographer_id") @db.Uuid
+  title          String   @db.VarChar(64)
+  coverMediaId   String?  @map("cover_media_id") @db.Uuid
+  sort           Int      @default(0)
+  status         String   @default("draft") @db.VarChar(16) // draft/published/hidden
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  photographer Photographer @relation(fields: [photographerId], references: [id], onDelete: Cascade)
+  media        Media[]
+
+  @@index([photographerId, sort])
+  @@map("portfolio_albums")
+  @@schema("catalog")
+}
+
+model Media {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerUserId String   @map("owner_user_id") @db.Uuid
+  albumId     String?  @map("album_id") @db.Uuid
+  type        String   @default("image") @db.VarChar(8) // image/video
+  storageKey  String   @map("storage_key")
+  width       Int?
+  height      Int?
+  sizeBytes   Int?     @map("size_bytes")
+  mime        String?  @db.VarChar(64)
+  status      String   @default("uploading") @db.VarChar(16) // uploading/auditing/passed/rejected
+  auditResult Json?    @map("audit_result")
+  sort        Int      @default(0)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  album    PortfolioAlbum? @relation(fields: [albumId], references: [id], onDelete: SetNull)
+  consents MediaConsent[]
+
+  @@index([albumId, sort])
+  @@index([status])
+  @@map("media")
+  @@schema("catalog")
+}
+
+model MediaConsent {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  mediaId      String   @map("media_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  termsVersion String   @map("terms_version") @db.VarChar(16)
+  ip           String?
+  userAgent    String?  @map("user_agent")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  media Media @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@index([mediaId])
+  @@map("media_consents")
+  @@schema("catalog")
+}
+
+model ServicePackage {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// 个体摄影师报价（与 studioId 二选一）
+  photographerId  String?  @map("photographer_id") @db.Uuid
+  /// 团队报价（团队成员自动继承）
+  studioId        String?  @map("studio_id") @db.Uuid
+  title           String   @db.VarChar(64)
+  categoryCode    String   @map("category_code") @db.VarChar(32)
+  cityCode        String   @map("city_code") @db.VarChar(16)
+  priceMinCent    Int      @map("price_min_cent")
+  priceMaxCent    Int      @map("price_max_cent")
+  // 一口价（商拍 SKU）：有值时优先展示，避免客户问价
+  priceCent       Int?     @map("price_cent")
+  durationHours   Int?     @map("duration_hours")
+  durationMinutes Int?     @map("duration_minutes")
+  /// 排序：摄影师自定义报价项的顺序
+  sort            Int      @default(0)
+  /// 项目类型：daily 日常 / commercial 商业（剧宣等）/ ad 广告
+  projectType     String?  @map("project_type") @db.VarChar(16)
+  deliverables    Json?
+  coverMediaId    String?  @map("cover_media_id") @db.Uuid
+  status          String   @default("active") @db.VarChar(16)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  photographer Photographer? @relation(fields: [photographerId], references: [id], onDelete: Cascade)
+  studio       Studio?       @relation(fields: [studioId], references: [id], onDelete: Cascade)
+
+  @@index([photographerId, status])
+  @@index([studioId, status])
+  @@map("service_packages")
+  @@schema("catalog")
+}
+
+/// 档期：B 端客户最关心的问题之一（谁哪天有空）
+model PhotographerAvailability {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  photographerId String   @map("photographer_id") @db.Uuid
+  date           DateTime @db.Date
+  /// full=全天可约 / am=仅上午 / pm=仅下午
+  halfDay        String   @default("full") @map("half_day") @db.VarChar(8)
+  /// available 可约 / booked 已排满 / tentative 预占 / unavailable 不接
+  status         String   @default("available") @db.VarChar(16)
+  note           String?  @db.VarChar(200)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  photographer Photographer @relation(fields: [photographerId], references: [id], onDelete: Cascade)
+
+  @@unique([photographerId, date])
+  @@index([date, status])
+  @@map("photographer_availability")
+  @@schema("catalog")
+}
+
+/// 合作案例：B 端信任背书（拍过谁），比五星好评更重要
+model PhotographerCase {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  photographerId String   @map("photographer_id") @db.Uuid
+  title          String   @db.VarChar(120)
+  /// artist / brand / production / platform
+  clientType     String   @map("client_type") @db.VarChar(16)
+  clientName     String?  @map("client_name") @db.VarChar(120)
+  /// 有些合作不能公开，允许匿名展示
+  clientVisible  Boolean  @default(true) @map("client_visible")
+  coverMediaId   String?  @map("cover_media_id") @db.Uuid
+  year           Int?
+  description    String?  @db.VarChar(300)
+  sort           Int      @default(0)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  photographer Photographer @relation(fields: [photographerId], references: [id], onDelete: Cascade)
+
+  @@index([photographerId, sort])
+  @@map("photographer_cases")
+  @@schema("catalog")
+}
+
+/// 风格标签字典：视觉风格 / 场景 / 内容类型
+model StyleTag {
+  code  String @id @db.VarChar(32)
+  name  String @db.VarChar(32)
+  /// visual / scene / content
+  group String @db.VarChar(16)
+  sort  Int    @default(0)
+
+  @@index([group, sort])
+  @@map("style_tags")
+  @@schema("catalog")
+}
+
+// ============================================================
+// catalog · 团队（服务商）
+// ============================================================
+
+/// 摄影团队 / 服务商（清醒摇滚、麒麟组这类组织）
+model Studio {
+  id         String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug       String  @unique @db.VarChar(64)
+  name       String  @db.VarChar(64)
+  nameEn     String? @map("name_en") @db.VarChar(64)
+  logoUrl    String? @map("logo_url")
+  coverUrl   String? @map("cover_url")
+  cityCode   String  @map("city_code") @db.VarChar(16)
+  foundedYear Int?   @map("founded_year")
+  tagline    String? @db.VarChar(60)
+  intro      String? @db.VarChar(2000)
+
+  // 团队配置（相对个体的核心卖点）
+  headcount         Int?
+  businessCount     Int? @map("business_count")
+  executionCount    Int? @map("execution_count")
+  photographerCount Int? @map("photographer_count")
+  postCount         Int? @map("post_count")
+
+  // 服务能力
+  categories    Json    @default(dbgenerated("'[]'::jsonb"))
+  styles        Json    @default(dbgenerated("'[]'::jsonb"))
+  serviceCities Json    @default(dbgenerated("'[]'::jsonb")) @map("service_cities")
+  acceptsTravel Boolean @default(true) @map("accepts_travel")
+
+  // 资质与对公
+  legalName       String? @map("legal_name") @db.VarChar(120)
+  licenseNo       String? @map("license_no") @db.VarChar(64)
+  licenseImageUrl String? @map("license_image_url")
+  invoiceTypes    Json    @default(dbgenerated("'[]'::jsonb")) @map("invoice_types")
+  bankName        String? @map("bank_name") @db.VarChar(120)
+  bankAccountEnc  String? @map("bank_account_enc")
+  bankAccountName String? @map("bank_account_name") @db.VarChar(120)
+
+  // 背书
+  partners Json @default(dbgenerated("'[]'::jsonb"))
+
+  // ===== 团队报价规则（旗下摄影师共用）=====
+  /// 满 N 条打折
+  bulkMinPieces      Int?     @map("bulk_min_pieces")
+  bulkDiscountRate   Decimal? @map("bulk_discount_rate") @db.Decimal(3, 2)
+  /// 急单加价（出方案/出片时限内）
+  rushSurchargeRate  Decimal? @map("rush_surcharge_rate") @db.Decimal(3, 2)
+  /// 群像：满 N 人后每多一人加价
+  groupMinPersons    Int?     @map("group_min_persons")
+  groupSurchargeRate Decimal? @map("group_surcharge_rate") @db.Decimal(3, 2)
+  /// 是否对外展示这三条规则（团队自己控制）
+  showBulkDiscount   Boolean  @default(true) @map("show_bulk_discount")
+  showRushSurcharge  Boolean  @default(true) @map("show_rush_surcharge")
+  showGroupSurcharge Boolean  @default(true) @map("show_group_surcharge")
+
+  // 身份与状态
+  level      String  @default("onboarding") @db.VarChar(16) // brand / certified / onboarding
+  levelRank  Int     @default(3) @map("level_rank")
+  status     String  @default("pending") @db.VarChar(16) // pending/approved/suspended/hidden/banned/rejected
+  pricePublic Boolean @default(true) @map("price_public")
+
+  ownerUserId   String   @map("owner_user_id") @db.Uuid
+  ratingAvg     Decimal  @default(0) @map("rating_avg") @db.Decimal(2, 1)
+  ratingCount   Int      @default(0) @map("rating_count")
+  favoriteCount Int      @default(0) @map("favorite_count")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  members      StudioMember[]
+  packages     ServicePackage[]
+  availability StudioAvailability[]
+
+  @@index([status, cityCode])
+  @@index([status, levelRank])
+  @@map("studios")
+  @@schema("catalog")
+}
+
+/// 团队成员：一人只属一个团队
+model StudioMember {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  studioId       String   @map("studio_id") @db.Uuid
+  photographerId String   @unique @map("photographer_id") @db.Uuid
+  role           String   @default("photographer") @db.VarChar(16) // lead/photographer/post/business
+  isPublic       Boolean  @default(true) @map("is_public")
+  joinedAt       DateTime @default(now()) @map("joined_at")
+
+  studio Studio @relation(fields: [studioId], references: [id], onDelete: Cascade)
+
+  @@index([studioId])
+  @@map("studio_members")
+  @@schema("catalog")
+}
+
+/// 团队档期：客户约团队时看这个
+model StudioAvailability {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  studioId  String   @map("studio_id") @db.Uuid
+  date      DateTime @db.Date
+  status    String   @default("available") @db.VarChar(16)
+  note      String?  @db.VarChar(200)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  studio Studio @relation(fields: [studioId], references: [id], onDelete: Cascade)
+
+  @@unique([studioId, date])
+  @@index([date, status])
+  @@map("studio_availability")
+  @@schema("catalog")
+}
+
+// ============================================================
+// ops · 平台运营
+// ============================================================
+
+model InvitationCode {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code          String    @unique @db.VarChar(32)
+  inviterUserId String?   @map("inviter_user_id") @db.Uuid
+  channel       String?   @db.VarChar(32)
+  maxUses       Int       @default(1) @map("max_uses")
+  usedCount     Int       @default(0) @map("used_count")
+  expiresAt     DateTime? @map("expires_at") @db.Timestamptz(6)
+  status        String    @default("active") @db.VarChar(16) // active/revoked/expired
+  note          String?   @db.VarChar(200)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  usages InvitationUsage[]
+
+  @@index([status, expiresAt])
+  @@map("invitation_codes")
+  @@schema("ops")
+}
+
+model InvitationUsage {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  codeId         String   @map("code_id") @db.Uuid
+  userId         String?  @map("user_id") @db.Uuid
+  photographerId String?  @map("photographer_id") @db.Uuid
+  usedAt         DateTime @default(now()) @map("used_at") @db.Timestamptz(6)
+
+  code InvitationCode @relation(fields: [codeId], references: [id], onDelete: Cascade)
+
+  @@index([codeId])
+  @@map("invitation_usages")
+  @@schema("ops")
+}
+
+model AdminUser {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  username     String    @unique @db.VarChar(64)
+  passwordHash String    @map("password_hash")
+  name         String    @db.VarChar(64)
+  role         String    @default("operator") @db.VarChar(16) // super/operator/auditor
+  status       String    @default("active") @db.VarChar(16)
+  lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("admin_users")
+  @@schema("ops")
+}
+
+model OperationLog {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  operatorId   String   @map("operator_id") @db.Uuid
+  operatorType String   @map("operator_type") @db.VarChar(16) // admin/user/system
+  action       String   @db.VarChar(64)
+  targetType   String?  @map("target_type") @db.VarChar(32)
+  targetId     String?  @map("target_id") @db.Uuid
+  before       Json?
+  after        Json?
+  ip           String?
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([operatorId, createdAt])
+  @@index([targetType, targetId])
+  @@map("operation_logs")
+  @@schema("ops")
+}
+
+model FeatureFlag {
+  key           String   @id @db.VarChar(64)
+  enabled       Boolean  @default(false)
+  platforms     Json?
+  userWhitelist Json?    @map("user_whitelist")
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("feature_flags")
+  @@schema("ops")
+}
+
+model AppConfig {
+  key       String   @id @db.VarChar(64)
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("app_configs")
+  @@schema("ops")
+}
+
+// ============================================================
+// deal · 交易线索与口碑
+// ============================================================
+
+model Favorite {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  photographerId String   @map("photographer_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  photographer Photographer @relation(fields: [photographerId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, photographerId])
+  @@index([photographerId])
+  @@map("favorites")
+  @@schema("deal")
+}
+
+model Inquiry {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customerId         String    @map("customer_id") @db.Uuid
+  photographerId     String    @map("photographer_id") @db.Uuid
+  /// 团队单：客户约的是团队（可空）
+  studioId           String?   @map("studio_id") @db.Uuid
+  /// 客户指定的团队成员（可空）
+  preferredPhotographerId String? @map("preferred_photographer_id") @db.Uuid
+  status             String    @default("submitted") @db.VarChar(16) // submitted/accepted/declined/expired/converted
+  categoryCode       String    @map("category_code") @db.VarChar(32)
+  cityCode           String    @map("city_code") @db.VarChar(16)
+  preferredDateFrom  DateTime? @map("preferred_date_from") @db.Date
+  preferredDateTo    DateTime? @map("preferred_date_to") @db.Date
+  budgetMinCent      Int?      @map("budget_min_cent")
+  budgetMaxCent      Int?      @map("budget_max_cent")
+  description        String    @db.VarChar(500)
+  referenceMediaIds  Json      @default(dbgenerated("'[]'::jsonb")) @map("reference_media_ids")
+  contactPhoneEnc    String?   @map("contact_phone_enc")
+  allowContact       Boolean   @default(false) @map("allow_contact")
+  expireAt           DateTime  @map("expire_at") @db.Timestamptz(6)
+  respondedAt        DateTime? @map("responded_at") @db.Timestamptz(6)
+  convertedOrderId   String?   @map("converted_order_id") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  customer     User          @relation("CustomerInquiries", fields: [customerId], references: [id])
+  photographer Photographer  @relation(fields: [photographerId], references: [id])
+  events       InquiryEvent[]
+  conversation Conversation?
+  order        ServiceOrder?
+
+  @@index([photographerId, status, createdAt(sort: Desc)])
+  @@index([customerId, createdAt(sort: Desc)])
+  @@index([status, expireAt])
+  @@map("inquiries")
+  @@schema("deal")
+}
+
+model InquiryEvent {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  inquiryId   String   @map("inquiry_id") @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  eventType   String   @map("event_type") @db.VarChar(32) // submit/accept/decline/quote/convert/expire
+  payload     Json?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  inquiry Inquiry @relation(fields: [inquiryId], references: [id], onDelete: Cascade)
+
+  @@index([inquiryId, createdAt])
+  @@map("inquiry_events")
+  @@schema("deal")
+}
+
+model ServiceOrder {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  inquiryId     String    @unique @map("inquiry_id") @db.Uuid
+  customerId    String    @map("customer_id") @db.Uuid
+  photographerId String   @map("photographer_id") @db.Uuid
+  /// 团队单归属团队
+  studioId      String?   @map("studio_id") @db.Uuid
+  /// 负责人指派的执行摄影师
+  assignedPhotographerId String? @map("assigned_photographer_id") @db.Uuid
+  packageId     String?   @map("package_id") @db.Uuid
+  status        String    @default("confirmed") @db.VarChar(16) // confirmed/in_service/completed/cancelled/disputed
+  serviceDate   DateTime? @map("service_date") @db.Date
+  amountCent    Int?      @map("amount_cent")
+  currency      String    @default("CNY") @db.VarChar(8)
+  paymentStatus String    @default("none") @map("payment_status") @db.VarChar(16)
+  completedAt   DateTime? @map("completed_at") @db.Timestamptz(6)
+  completedBy   String?   @map("completed_by") @db.VarChar(16)
+  cancelReason  String?   @map("cancel_reason") @db.VarChar(500)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  inquiry Inquiry @relation(fields: [inquiryId], references: [id])
+  review  Review?
+  contract Contract?
+  payments Payment[]
+  invoices Invoice[]
+
+  @@index([customerId, status])
+  @@index([photographerId, status])
+  @@map("service_orders")
+  @@schema("deal")
+}
+
+model Review {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId             String   @unique @map("order_id") @db.Uuid
+  customerId          String   @map("customer_id") @db.Uuid
+  photographerId      String   @map("photographer_id") @db.Uuid
+  scoreOverall        Int      @map("score_overall")
+  scoreProfessional   Int?     @map("score_professional")
+  scoreCommunication  Int?     @map("score_communication")
+  scoreQuality        Int?     @map("score_quality")
+  scoreDelivery       Int?     @map("score_delivery")
+  content             String?  @db.VarChar(500)
+  mediaIds            Json     @default(dbgenerated("'[]'::jsonb")) @map("media_ids")
+  status              String   @default("visible") @db.VarChar(16) // visible/hidden
+  replyContent        String?  @map("reply_content") @db.VarChar(500)
+  repliedAt           DateTime? @map("replied_at") @db.Timestamptz(6)
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  order        ServiceOrder @relation(fields: [orderId], references: [id])
+  photographer Photographer @relation(fields: [photographerId], references: [id])
+
+  @@index([photographerId, createdAt(sort: Desc)])
+  @@map("reviews")
+  @@schema("deal")
+}
+
+// ============================================================
+// comm · 通信
+// ============================================================
+model Conversation {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  type               String   @default("inquiry") @db.VarChar(16) // inquiry/system
+  inquiryId          String?  @unique @map("inquiry_id") @db.Uuid
+  customerId         String   @map("customer_id") @db.Uuid
+  photographerId     String   @map("photographer_id") @db.Uuid
+  lastMessageAt      DateTime? @map("last_message_at") @db.Timestamptz(6)
+  unreadCustomer     Int      @default(0) @map("unread_customer")
+  unreadPhotographer Int      @default(0) @map("unread_photographer")
+  status             String   @default("active") @db.VarChar(16)
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  inquiry  Inquiry?  @relation(fields: [inquiryId], references: [id])
+  messages Message[]
+
+  @@index([customerId, lastMessageAt(sort: Desc)])
+  @@index([photographerId, lastMessageAt(sort: Desc)])
+  @@map("conversations")
+  @@schema("comm")
+}
+
+model Message {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  senderUserId   String?  @map("sender_user_id") @db.Uuid
+  senderRole     String   @map("sender_role") @db.VarChar(16) // customer/photographer/system
+  type           String   @default("text") @db.VarChar(16) // text/card/system
+  content        Json
+  auditStatus    String   @default("passed") @map("audit_status") @db.VarChar(16)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt(sort: Desc)])
+  @@map("messages")
+  @@schema("comm")
+}
+
+model Notification {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  type      String    @db.VarChar(32)
+  title     String    @db.VarChar(64)
+  body      String?   @db.VarChar(500)
+  payload   Json?
+  readAt    DateTime? @map("read_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("notifications")
+  @@schema("comm")
+}
+
+// ============================================================
+// gov · 内容治理
+// ============================================================
+
+model Report {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reporterUserId String    @map("reporter_user_id") @db.Uuid
+  targetType     String    @map("target_type") @db.VarChar(16) // media/review/photographer/conversation/message
+  targetId       String    @map("target_id") @db.Uuid
+  reasonCode     String    @map("reason_code") @db.VarChar(32)
+  description    String?   @db.VarChar(500)
+  status         String    @default("pending") @db.VarChar(16)
+  handledBy      String?   @map("handled_by") @db.Uuid
+  handledAt      DateTime? @map("handled_at") @db.Timestamptz(6)
+  result         String?   @db.VarChar(500)
+  /// 平台裁定后是否通知被投诉方（投诉默认对被投诉方不可见）
+  notifyTarget   Boolean   @default(false) @map("notify_target")
+  /// 实际执行的处置动作：dismiss / warn / suspend / hide / ban
+  handledAction  String?   @map("handled_action") @db.VarChar(32)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([status, createdAt])
+  @@index([targetType, targetId])
+  @@map("reports")
+  @@schema("gov")
+}
+
+/// 申诉：摄影师对被处置的结果提出异议
+model Appeal {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  photographerId String    @map("photographer_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  /// 申诉时账号所处状态：suspended / hidden / banned
+  targetStatus   String    @map("target_status") @db.VarChar(16)
+  reason         String    @db.VarChar(1000)
+  status         String    @default("pending") @db.VarChar(16) // pending / approved / rejected
+  handledBy      String?   @map("handled_by") @db.Uuid
+  handleReason   String?   @map("handle_reason") @db.VarChar(500)
+  handledAt      DateTime? @map("handled_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([status, createdAt])
+  @@index([photographerId, createdAt])
+  @@map("appeals")
+  @@schema("gov")
+}
+
+model ContentAuditRecord {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  platform    String   @db.VarChar(16)
+  targetType  String   @map("target_type") @db.VarChar(16)
+  targetId    String   @map("target_id") @db.Uuid
+  scene       String?  @db.VarChar(32)
+  result      String   @db.VarChar(16) // pass/review/reject
+  rawResponse Json?    @map("raw_response")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([targetType, targetId])
+  @@map("content_audit_records")
+  @@schema("gov")
+}
+
+model ModerationAction {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  targetType String   @map("target_type") @db.VarChar(16)
+  targetId   String   @map("target_id") @db.Uuid
+  action     String   @db.VarChar(16) // hide/warn/restrict/ban/restore
+  operatorId String?  @map("operator_id") @db.Uuid
+  reason     String?  @db.VarChar(500)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([targetType, targetId])
+  @@map("moderation_actions")
+  @@schema("gov")
+}
+
+// ============================================================
+// deal · 交易域（合同 / 支付 / 发票 / 结算）
+// B 端客户要的是「合同 + 发票 + 对公」，而不是单纯在线支付
+// ============================================================
+
+/// 订单确认单 / 电子合同：双方确认服务内容与金额
+model Contract {
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId                String    @unique @map("order_id") @db.Uuid
+  contractNo             String    @unique @map("contract_no") @db.VarChar(32)
+  status                 String    @default("pending_sign") @db.VarChar(16) // pending_sign/signed/cancelled
+  title                  String    @db.VarChar(120)
+  snapshot               Json      // 服务内容/金额/档期/交付物快照，签后不可改
+  amountCent             Int       @map("amount_cent")
+  customerSignedAt       DateTime? @map("customer_signed_at") @db.Timestamptz(6)
+  customerSignedName     String?   @map("customer_signed_name") @db.VarChar(64)
+  photographerSignedAt   DateTime? @map("photographer_signed_at") @db.Timestamptz(6)
+  photographerSignedName String?   @map("photographer_signed_name") @db.VarChar(64)
+  fileUrl                String?   @map("file_url")
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  order ServiceOrder @relation(fields: [orderId], references: [id])
+
+  @@map("contracts")
+  @@schema("deal")
+}
+
+/// 支付单：支持「在线托管」和「对公转账」两种
+model Payment {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId      String    @map("order_id") @db.Uuid
+  channel      String    @db.VarChar(16) // wechat/douyin/alipay/bank_transfer
+  method       String    @db.VarChar(16) // escrow（在线托管）/ offline_transfer（对公转账）
+  amountCent   Int       @map("amount_cent")
+  status       String    @default("pending") @db.VarChar(16) // pending/paid/refunded
+  escrowStatus String    @default("none") @map("escrow_status") @db.VarChar(16) // none/held/released
+  tradeNo      String?   @map("trade_no") @db.VarChar(64)
+  voucherUrl   String?   @map("voucher_url")
+  paidAt       DateTime? @map("paid_at") @db.Timestamptz(6)
+  releasedAt   DateTime? @map("released_at") @db.Timestamptz(6)
+  remark       String?   @db.VarChar(200)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  order ServiceOrder @relation(fields: [orderId], references: [id])
+
+  @@index([orderId])
+  @@map("payments")
+  @@schema("deal")
+}
+
+/// 发票申请：B 端客户刚需（普票/专票、对公抬头、税号）
+model Invoice {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId     String    @map("order_id") @db.Uuid
+  invoiceType String    @map("invoice_type") @db.VarChar(16) // normal（普票）/ special（专票）
+  titleType   String    @map("title_type") @db.VarChar(16) // company / personal
+  title       String    @db.VarChar(120)
+  taxNo       String?   @map("tax_no") @db.VarChar(32)
+  bankName    String?   @map("bank_name") @db.VarChar(120)
+  bankAccount String?   @map("bank_account") @db.VarChar(64)
+  address     String?   @db.VarChar(200)
+  phone       String?   @db.VarChar(32)
+  amountCent  Int       @map("amount_cent")
+  status      String    @default("requested") @db.VarChar(16) // requested/issued/rejected
+  fileUrl     String?   @map("file_url")
+  remark      String?   @db.VarChar(200)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  issuedAt    DateTime? @map("issued_at") @db.Timestamptz(6)
+
+  order ServiceOrder @relation(fields: [orderId], references: [id])
+
+  @@index([orderId])
+  @@index([status, createdAt])
+  @@map("invoices")
+  @@schema("deal")
+}
+
+/// 结算单：服务完成后，平台按佣金比例结算给摄影师
+model Settlement {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId        String    @map("order_id") @db.Uuid
+  photographerId String    @map("photographer_id") @db.Uuid
+  amountCent     Int       @map("amount_cent")
+  feeCent        Int       @default(0) @map("fee_cent")
+  netCent        Int       @map("net_cent")
+  status         String    @default("pending") @db.VarChar(16) // pending/settled
+  settledAt      DateTime? @map("settled_at") @db.Timestamptz(6)
+  remark         String?   @db.VarChar(200)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([photographerId, status])
+  @@index([orderId])
+  @@map("settlements")
+  @@schema("deal")
+}
+
+/// 摄影师收款账户（对公/个人）
+model SettlementAccount {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  photographerId String   @unique @map("photographer_id") @db.Uuid
+  accountType    String   @map("account_type") @db.VarChar(16) // personal / company
+  accountName    String   @map("account_name") @db.VarChar(120)
+  bankName       String   @map("bank_name") @db.VarChar(120)
+  accountNoEnc   String   @map("account_no_enc") @db.VarChar(255)
+  status         String   @default("pending") @db.VarChar(16) // pending/verified
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("settlement_accounts")
+  @@schema("deal")
+}

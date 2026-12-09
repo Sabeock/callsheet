@@ -1,0 +1,38 @@
+:root {
+  --ink: #111111;
+  --ink-2: #57544e;
+  --ink-3: #8c8880;
+  --line: #e3e0d9;
+  --ground: #f5f4f1;
+  --accent: #d93a2b;
+
+  /* Element Plus 主题映射到品牌墨黑 */
+  --el-color-primary: #111111;
+  --el-color-primary-light-3: #4a4a4a;
+  --el-color-primary-light-5: #6e6e6e;
+  --el-color-primary-light-7: #9a9a9a;
+  --el-color-primary-light-8: #b8b8b8;
+  --el-color-primary-light-9: #e9e7e2;
+  --el-color-primary-dark-2: #000000;
+  --el-border-radius-base: 2px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: -apple-system, 'PingFang SC', 'Helvetica Neue', 'Microsoft YaHei', sans-serif;
+  font-size: 14px;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}

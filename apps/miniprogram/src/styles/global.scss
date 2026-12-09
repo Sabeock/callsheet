@@ -1,0 +1,58 @@
+page {
+  background: $ground;
+  color: $ink;
+  font-family: -apple-system, 'PingFang SC', 'Helvetica Neue', 'Microsoft YaHei', sans-serif;
+  font-size: $fs-body;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+view,
+text,
+image {
+  box-sizing: border-box;
+}
+
+/* 数字一律等宽：价格、日期、编号要能纵向对齐 */
+.num {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+}
+
+/* 只在表格/列表里用线，不做装饰性细线 */
+.hairline-b {
+  border-bottom: 1rpx solid $line;
+}
+
+/* 主操作按钮：直角，实心墨黑 */
+.btn-primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 96rpx;
+  background: $ink;
+  color: #fff;
+  font-size: 30rpx;
+  font-weight: 600;
+  border-radius: 2rpx;
+}
+
+.btn-primary--accent {
+  background: $accent;
+}
+
+.btn-ghost {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 96rpx;
+  border: 1rpx solid $ink;
+  color: $ink;
+  font-size: 30rpx;
+  border-radius: 2rpx;
+}
+
+.safe-top {
+  padding-top: constant(safe-area-inset-top);
+  padding-top: env(safe-area-inset-top);
+}

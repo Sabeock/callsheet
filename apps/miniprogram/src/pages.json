@@ -1,0 +1,58 @@
+{
+  "pages": [
+    {
+      "path": "pages/auth/login",
+      "style": { "navigationStyle": "custom" }
+    },
+    {
+      "path": "pages/index/index",
+      "style": { "navigationStyle": "custom" }
+    },
+    {
+      "path": "pages/photographer/detail",
+      "style": { "navigationStyle": "custom" }
+    },
+    {
+      "path": "pages/apply/index",
+      "style": { "navigationStyle": "custom" }
+    },
+    {
+      "path": "pages/workbench/index",
+      "style": { "navigationStyle": "custom" }
+    },
+    {
+      "path": "pages/studio/apply",
+      "style": { "navigationStyle": "custom" }
+    },
+    {
+      "path": "pages/studio/detail",
+      "style": { "navigationStyle": "custom" }
+    },
+    {
+      "path": "pages/studio/workbench",
+      "style": { "navigationStyle": "custom" }
+    },
+    {
+      "path": "pages/studio/member",
+      "style": { "navigationStyle": "custom" }
+    },
+    {
+      "path": "pages/complaint/index",
+      "style": { "navigationStyle": "custom" }
+    },
+    {
+      "path": "pages/booking/create",
+      "style": { "navigationStyle": "custom" }
+    },
+    {
+      "path": "pages/me/index",
+      "style": { "navigationStyle": "custom" }
+    }
+  ],
+  "globalStyle": {
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "CALLSHEET 通告",
+    "navigationBarBackgroundColor": "#F5F4F1",
+    "backgroundColor": "#F5F4F1"
+  }
+}

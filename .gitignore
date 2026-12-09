@@ -1,0 +1,39 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# build output
+dist/
+build/
+unpackage/
+*.tsbuildinfo
+
+# env & secrets
+.env
+.env.*
+!.env.example
+!env.*.example
+
+# local dev runtime (postgres binaries, data, logs)
+_dev/
+
+# logs
+*.log
+logs/
+
+# editor / os
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# test
+coverage/
+
+# 与本项目无关的素材目录（视频处理、研究资料等）
+frames/
+out/
+input/
+shuaitu/
+jimeng/
+transitions/
