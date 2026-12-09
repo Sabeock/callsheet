@@ -37,3 +37,7 @@ input/
 shuaitu/
 jimeng/
 transitions/
+
+# 本地打包文件
+*.tar.gz
+*.zip
